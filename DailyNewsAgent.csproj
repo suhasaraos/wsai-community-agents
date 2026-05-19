@@ -15,4 +15,17 @@
     <PackageReference Include="OpenAI" Version="2.10.0" />
   </ItemGroup>
 
+  <!-- Prevent the SDK glob from picking up files in the tests/ subdirectory -->
+  <ItemGroup>
+    <Compile Remove="tests\**" />
+    <EmbeddedResource Remove="tests\**" />
+    <None Remove="tests\**" />
+    <Content Remove="tests\**" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Update="instructions/**/*.md" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="prompts/**/*.md" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>

@@ -1,0 +1,1 @@
+Fetch the top technology and AI news articles published between {yesterday} and {today}. Classify each article into the appropriate community channel section and present the results as described in your instructions.

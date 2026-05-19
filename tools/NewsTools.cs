@@ -17,6 +17,17 @@ internal static class NewsTools
     // Program.cs clears this once before invoking the agent.
     public static List<(string Title, string Url)> LastSources { get; } = new();
 
+    // Replaceable for testing — tests inject a mock HttpClient.
+    // Defaults to a shared singleton with the correct User-Agent.
+    public static HttpClient Http { get; set; } = CreateDefaultHttpClient();
+
+    private static HttpClient CreateDefaultHttpClient()
+    {
+        var client = new HttpClient();
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (compatible; AgentFrameworkDemo/1.0)");
+        return client;
+    }
+
     // A set for O(1) deduplication across search calls.
     private static readonly HashSet<string> _seenUrls = new(StringComparer.OrdinalIgnoreCase);
 
@@ -38,13 +49,10 @@ internal static class NewsTools
         // Gate: only include articles published in the last 36 hours to handle cross-timezone publishing.
         var cutoff = DateTimeOffset.UtcNow.AddHours(-36);
 
-        using var http = new HttpClient();
-        http.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (compatible; AgentFrameworkDemo/1.0)");
-
         // freshness=Day restricts Bing's feed to the last 24 hours at source;
         // the pubDate code-filter below adds a further 36-hour safety net.
         var url = $"https://www.bing.com/news/search?q={Uri.EscapeDataString(query)}&format=RSS&freshness=Day";
-        var rss = await http.GetStringAsync(url);
+        var rss = await Http.GetStringAsync(url);
 
         var doc = XDocument.Parse(rss);
 

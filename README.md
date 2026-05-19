@@ -1,22 +1,22 @@
-# Agent Framework Demo
+# Daily News Agent
 
 ## Executive Summary
 
-`AgentFrameworkDemo` is a .NET 10 console application that showcases **Microsoft's Agents AI framework** for building tool-calling AI agents. It runs a single agentic loop: the agent autonomously fetches recent technology and AI news from Bing News RSS, classifies articles into four community-curated channels, and formats the output in WhatsApp syntax ready for posting in the *Western Sydney AI Engineers* WhatsApp group.
+`DailyNewsAgent` is a .NET 10 console application that uses **Microsoft's Agents AI framework** to run a production agentic pipeline for the *Western Sydney AI Engineers* community. It runs a single agentic loop: the agent autonomously fetches recent technology and AI news from Bing News RSS, classifies articles into four community-curated channels, and formats the output in WhatsApp syntax ready for posting in the group.
 
-The same agent logic runs against two interchangeable backends — **Azure OpenAI** (cloud, default) and **Ollama** (local) — with the backend selected at runtime via an environment variable.
+The same agent logic runs against two interchangeable backends — **Ollama** (local, default, `gemma4:latest`) and **Azure OpenAI** (cloud) — with the backend selected at runtime via an environment variable.
 
 ---
 
 ## Problem Statement
 
-Manually curating daily technology news for a community group is repetitive and time-consuming. This demo automates the full pipeline: search → classify → summarise → format, using an LLM with tool-calling to orchestrate the workflow and produce publication-ready WhatsApp copy with cited sources.
+Manually curating daily technology news for a community group is repetitive and time-consuming. `DailyNewsAgent` automates the full pipeline: search → classify → summarise → format, using an LLM with tool-calling to orchestrate the workflow and produce publication-ready WhatsApp copy with cited sources.
 
 ---
 
 ## Key Features
 
-- **Dual AI backends** — Azure OpenAI (via `DefaultAzureCredential`) or Ollama (local, no cloud required)
+- **Dual AI backends** — Ollama (`gemma4:latest`, local, default, no cloud required) or Azure OpenAI (via `DefaultAzureCredential`)
 - **Agentic tool-calling loop** — the LLM decides when and how to call `SearchNews`; the framework handles the call/respond cycle
 - **Bing News RSS ingestion** — no paid API key; fetches the last 24–36 hours of articles and deduplicates across calls
 - **Four-channel classification** — AI Agents & MCP · Business Insights · GenAI, LLMs & Cloud AI · Dev Productivity
@@ -72,10 +72,15 @@ flowchart TD
 ## Repository Structure
 
 ```
-AgentFrameworkDemo.csproj   # Project file — SDK, target framework, NuGet references
-Program.cs                  # Entry point, agent construction, agentic loop, system prompt
-NewsTools.cs                # SearchNews tool: Bing RSS fetch, dedup, source accumulation
-.gitignore                  # Excludes bin/, obj/, .env, launchSettings.json
+DailyNewsAgent.csproj            # Project file — SDK, target framework, NuGet references
+Program.cs                       # Entry point, agent construction, agentic loop
+tools/
+  NewsTools.cs                   # SearchNews tool: Bing RSS fetch, dedup, source accumulation
+instructions/
+  agent.instructions.md          # System prompt: role, format rules, task steps, output rules
+prompts/
+  default-query.prompt.md        # Default user query template ({yesterday}, {today} placeholders)
+.gitignore                       # Excludes bin/, obj/, .env, launchSettings.json
 ```
 
 > No tests, Docker files, or CI/CD configuration are present in the repository.
@@ -123,7 +128,7 @@ flowchart LR
     end
 
     subgraph Agent Loop
-        SYS["System Prompt\n(AgentConfig.SystemPrompt)"]
+        SYS["System Prompt\n(instructions/agent.instructions.md)"]
         LLM["LLM\n(Azure OpenAI / Ollama)"]
         TOOL2["SearchNews tool\n(x4 calls)"]
     end
@@ -158,7 +163,7 @@ All configuration is supplied via environment variables. There are no configurat
 
 | Variable | Default | Description |
 |---|---|---|
-| `PROVIDER` | `azure` | Backend selector: `azure` or `ollama` |
+| `PROVIDER` | `ollama` | Backend selector: `ollama` or `azure` |
 
 ### Azure OpenAI backend (`PROVIDER=azure`)
 
@@ -185,8 +190,21 @@ Authentication uses [`DefaultAzureCredential`](https://learn.microsoft.com/en-us
 | Requirement | Notes |
 |---|---|
 | [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) | Required |
-| Azure CLI (`az login`) | Required for Azure backend |
-| [Ollama](https://ollama.com/) | Required for Ollama backend only |
+| [Ollama](https://ollama.com/) + `gemma4:latest` | Required for Ollama backend (default) |
+| Azure CLI (`az login`) | Required for Azure backend only |
+
+### Ollama backend (default)
+
+```bash
+# 1. Pull the model
+ollama pull gemma4:latest
+
+# 2. Start Ollama (if not already running as a service)
+ollama serve &
+
+# 3. Run (Ollama is the default — no PROVIDER variable needed)
+dotnet run
+```
 
 ### Azure backend
 
@@ -198,21 +216,8 @@ az login
 export AZURE_OPENAI_ENDPOINT="https://<your-resource>.cognitiveservices.azure.com/"
 export AZURE_OPENAI_DEPLOYMENT="<your-deployment>"
 
-# 3. Run
-dotnet run
-```
-
-### Ollama backend
-
-```bash
-# 1. Pull the model
-ollama pull gemma4:latest
-
-# 2. Start Ollama (if not already running as a service)
-ollama serve &
-
-# 3. Run with Ollama provider
-PROVIDER=ollama dotnet run
+# 3. Run with Azure provider
+PROVIDER=azure dotnet run
 ```
 
 ### Custom prompt
@@ -237,11 +242,11 @@ dotnet build
 # Build (Release)
 dotnet build -c Release
 
-# Run (Azure, default)
+# Run (Ollama, default)
 dotnet run
 
-# Run (Ollama)
-PROVIDER=ollama dotnet run
+# Run (Azure)
+PROVIDER=azure dotnet run
 
 # Run with custom prompt
 dotnet run -- "Your custom prompt here"
@@ -314,7 +319,7 @@ Both would benefit from managed identity, eliminating the need for any stored cr
 - **Bing RSS is undocumented** — the `format=RSS&freshness=Day` parameters work as of May 2026 but are not part of a supported public API and may change without notice.
 - **Ollama workarounds target a preview SDK** — `OllamaNoThinkHandler` patches bugs in `Microsoft.Extensions.AI.Ollama` 9.7.0-preview; these patches should be removed once the bugs are fixed upstream.
 - **Default endpoint hardcoded** — `AZURE_OPENAI_ENDPOINT` defaults to a specific Azure resource (`suhasopenai.cognitiveservices.azure.com`); other users must override this.
-- **WhatsApp channel list is static** — the four channels and their search queries are hardcoded in `AgentConfig`; there is no configuration file or dynamic channel management.
+- **WhatsApp channel list is static** — the four channels and their search queries are defined in `instructions/agent.instructions.md`; there is no dynamic channel management, but they can be edited without recompiling.
 - **Single-run, no persistence** — the application has no database or state store; each run starts fresh.
 
 ---
@@ -325,9 +330,9 @@ Both would benefit from managed identity, eliminating the need for any stored cr
 2. **Do not commit secrets** — `.env` and `launchSettings.json` are gitignored; keep credentials out of source control.
 3. **Test both backends** — verify changes work with both `PROVIDER=azure` and `PROVIDER=ollama` before submitting a pull request.
 4. **Keep `OllamaNoThinkHandler` up to date** — if the upstream `Microsoft.Extensions.AI.Ollama` library fixes the patched bugs, remove the corresponding workaround and update this README.
-5. **Update `AgentConfig.Channels` and `AgentConfig.ChannelQueries` together** — the two arrays are positionally coupled; keep them in sync.
+5. **Edit channels and queries in `instructions/agent.instructions.md`** — the channel definitions and search queries live in the instructions file; update them there without recompiling.
 6. **Pull requests** — provide a clear description of the change, motivation, and any environment variables added or modified.
 
 ---
 
-*README generated 19 May 2026. Based entirely on repository source analysis — no external documentation was consulted.*
+*README last updated 19 May 2026.*
