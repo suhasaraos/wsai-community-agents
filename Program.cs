@@ -39,7 +39,7 @@ static AIAgent BuildAzureAgent()
     return client.GetChatClient(deployment)
         .AsIChatClient()
         .AsAIAgent(
-            instructions: "You are a helpful assistant that retrieves and summarises the latest AI and agent technology news. Be concise.",
+            instructions: "You are a helpful assistant that retrieves and summarises the latest AI and agent technology news. Be concise. Always include the source URL for each story you mention.",
             tools: [AIFunctionFactory.Create(SearchNews)]);
 }
 
@@ -51,7 +51,7 @@ static AIAgent BuildOllamaAgent()
 
     return new OllamaChatClient(new Uri(host), modelId: model)
         .AsAIAgent(
-            instructions: "You are a helpful assistant that retrieves and summarises the latest AI and agent technology news. Be concise.",
+            instructions: "You are a helpful assistant that retrieves and summarises the latest AI and agent technology news. Be concise. Always include the source URL for each story you mention.",
             tools: [AIFunctionFactory.Create(SearchNews)]);
 }
 
@@ -73,10 +73,11 @@ static async Task<string> SearchNews(
         {
             var title   = item.Element("title")?.Value   ?? "(no title)";
             var pubDate = item.Element("pubDate")?.Value ?? string.Empty;
+            var link    = item.Element("link")?.Value    ?? string.Empty;
             var desc    = item.Element("description")?.Value ?? string.Empty;
             // Strip any HTML tags from the snippet
             var clean = System.Text.RegularExpressions.Regex.Replace(desc, "<.*?>", string.Empty);
-            return $"• {title} ({pubDate})\n  {clean}";
+            return $"• {title} ({pubDate})\n  {clean}\n  {link}";
         })
         .ToList();
 
