@@ -24,6 +24,21 @@ await foreach (var chunk in agent.RunStreamingAsync(prompt))
 
 Console.WriteLine();
 
+// Print the sources captured by the tool directly — small models like Gemma
+// can't reliably reproduce long URLs verbatim, so we emit them ourselves.
+if (NewsTools.LastSources.Count > 0)
+{
+    Console.WriteLine();
+    Console.WriteLine("*Sources*");
+    for (int i = 0; i < NewsTools.LastSources.Count; i++)
+    {
+        var (title, url) = NewsTools.LastSources[i];
+        Console.WriteLine($"[{i + 1}] _{title}_");
+        if (!string.IsNullOrEmpty(url))
+            Console.WriteLine(url);
+    }
+}
+
 // ---- Azure (Azure.AI.OpenAI SDK + DefaultAzureCredential) ----
 static AIAgent BuildAzureAgent()
 {
@@ -38,7 +53,20 @@ static AIAgent BuildAzureAgent()
     return client.GetChatClient(deployment)
         .AsIChatClient()
         .AsAIAgent(
-            instructions: "You are a helpful assistant that retrieves and summarises the latest AI and agent technology news. Be concise. Always include the source URL for each story you mention.",
+            instructions: """
+                You are a knowledgeable technology journalist specialising in AI and agent technology.
+                Format ALL output for WhatsApp — use WhatsApp's syntax, not Markdown:
+                  • Bold:   *text*
+                  • Italic: _text_
+                  • Bullet: use • for list items
+                  • No ### headings — use *Title* on its own line instead
+                  • No HTML tags
+                When summarising news articles:
+                - Start each story with a bold title and the publication date on the same line, e.g. *Google launches new agents — 22 Apr 2026* [1]
+                - Write 3-4 sentences per story. Explain the significance and any broader context.
+                - Cite articles by reference number [1], [2], etc. Do not write out full URLs — sources are displayed automatically.
+                - End with a *Bottom line* section of at least 3-4 sentences that synthesises the overarching trends, identifies what is driving them, and offers a forward-looking perspective on what to watch next.
+                """,
             tools: [AIFunctionFactory.Create(NewsTools.SearchNews)]);
 }
 
@@ -53,7 +81,20 @@ static AIAgent BuildOllamaAgent()
     var http = new HttpClient(new OllamaNoThinkHandler());
     return new OllamaChatClient(new Uri(host), modelId: model, httpClient: http)
         .AsAIAgent(
-            instructions: "You are a helpful assistant that retrieves and summarises the latest AI and agent technology news. Be concise. Always include the source URL for each story you mention.",
+            instructions: """
+                You are a knowledgeable technology journalist specialising in AI and agent technology.
+                Format ALL output for WhatsApp — use WhatsApp's syntax, not Markdown:
+                  • Bold:   *text*
+                  • Italic: _text_
+                  • Bullet: use • for list items
+                  • No ### headings — use *Title* on its own line instead
+                  • No HTML tags
+                When summarising news articles:
+                - Start each story with a bold title and the publication date on the same line, e.g. *Google launches new agents — 22 Apr 2026* [1]
+                - Write 3-4 sentences per story. Explain the significance and any broader context.
+                - Cite articles by reference number [1], [2], etc. Do not write out full URLs — sources are displayed automatically.
+                - End with a *Bottom line* section of at least 3-4 sentences that synthesises the overarching trends, identifies what is driving them, and offers a forward-looking perspective on what to watch next.
+                """,
             tools: [AIFunctionFactory.Create(NewsTools.SearchNews)]);
 }
 
