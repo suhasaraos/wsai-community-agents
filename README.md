@@ -1,56 +1,100 @@
-# Daily News Agent
+# WSAI Community Agents
 
-## Executive Summary
+A growing collection of AI agents that serve the **Western Sydney AI Engineers** WhatsApp community. Each agent is an autonomous pipeline built on .NET 10 and Microsoft's Agents AI framework, running against interchangeable backends — Ollama (local) or Azure OpenAI (cloud).
 
-`DailyNewsAgent` is a .NET 10 console application that uses **Microsoft's Agents AI framework** to run a production agentic pipeline for the *Western Sydney AI Engineers* community. It runs a single agentic loop: the agent autonomously fetches recent technology and AI news from Bing News RSS, classifies articles into four community-curated channels, and formats the output in WhatsApp syntax ready for posting in the group.
-
-The same agent logic runs against two interchangeable backends — **Ollama** (local, default, `gemma4:latest`) and **Azure OpenAI** (cloud) — with the backend selected at runtime via an environment variable.
+The first agent — **NewsAgent** — fetches, classifies, and formats daily technology and AI news into WhatsApp-ready copy, ready to paste into the community channels.
 
 ---
 
-## Problem Statement
+## Solution Structure
 
-Manually curating daily technology news for a community group is repetitive and time-consuming. `DailyNewsAgent` automates the full pipeline: search → classify → summarise → format, using an LLM with tool-calling to orchestrate the workflow and produce publication-ready WhatsApp copy with cited sources.
+```
+WsaiAgents.slnx                          # Solution file
+src/
+  WsaiCommunity.Shared/                  # Shared infrastructure (all agents use this)
+    Providers/
+      AgentProviderFactory.cs            # Builds AIAgent for Azure or Ollama from env vars
+      OllamaNoThinkHandler.cs            # HTTP handler: patches Ollama serialisation bugs,
+                                         #   suppresses thinking tokens, enforces tool calls
+    Utilities/
+      PromptBuilder.cs                   # {today} / {yesterday} placeholder substitution
+
+  WsaiCommunity.NewsAgent/               # News digest agent
+    Program.cs                           # Entry point: builds agent, runs loop, writes output
+    tools/
+      NewsTools.cs                       # SearchNews (36 h news) + SearchBlogs (7 d blogs)
+    instructions/
+      agent.instructions.md              # System prompt: format rules, channel definitions, steps
+    prompts/
+      default-query.prompt.md            # Default user prompt template
+
+tests/
+  WsaiCommunity.NewsAgent.Tests/         # Unit, integration, and eval tests
+    Unit/
+      NewsToolsTests.cs                  # RSS parsing, date filtering, dedup, URL unwrapping
+      OllamaHandlerTests.cs              # OllamaNoThinkHandler serialisation patches
+      PromptBuilderTests.cs              # Placeholder substitution
+    Integration/
+      BingRssTests.cs                    # Live Bing RSS smoke tests
+    Evals/
+      FormatComplianceEvals.cs           # Format rules: WhatsApp syntax, no Markdown, sections
+      ClassificationEvals.cs             # Article → channel classification accuracy
+      CitationEvals.cs                   # Citation format and validity
+      HallucinationEvals.cs              # LLM judge: no invented facts beyond sources
+      ToolCallCountEvals.cs              # Structural: correct number and variety of tool calls
+      JudgeClient.cs                     # Azure OpenAI judge used by hallucination evals
+      EvalBase.cs                        # Shared agent construction + mock Bing HTTP client
+      Fixtures/                          # System prompts for the LLM judge
+```
+
+Output files written to the working directory on each run:
+- `news-azure-YYYY-MM-DD.json` / `news-ollama-YYYY-MM-DD.json` — full output, one WhatsApp blob per channel plus a general roundup section
+- `news-azure-YYYY-MM-DD-<channel>.txt` / `news-ollama-YYYY-MM-DD-<channel>.txt` — individual channel text files
 
 ---
 
-## Key Features
-
-- **Dual AI backends** — Ollama (`gemma4:latest`, local, default, no cloud required) or Azure OpenAI (via `DefaultAzureCredential`)
-- **Agentic tool-calling loop** — the LLM decides when and how to call `SearchNews`; the framework handles the call/respond cycle
-- **Bing News RSS ingestion** — no paid API key; fetches the last 24–36 hours of articles and deduplicates across calls
-- **Four-channel classification** — AI Agents & MCP · Business Insights · GenAI, LLMs & Cloud AI · Dev Productivity
-- **WhatsApp-native formatting** — uses `*bold*`, `_italic_`, and bullet characters; no Markdown leakage
-- **Source tracking** — URLs are accumulated by the tool and printed after the agent completes, avoiding hallucinated or truncated links
-- **CLI prompt override** — pass any prompt as command-line arguments to run a custom search
-- **Ollama bug workarounds** — a custom `DelegatingHandler` patches two serialisation bugs in the preview `OllamaChatClient` and suppresses Gemma 4's "thinking" mode to enable reliable tool calls
-
----
-
-## High-Level Architecture
+## NewsAgent — What It Does
 
 ```mermaid
-flowchart TD
-    CLI["CLI / Program.cs\n(entry point)"]
-    ENV["Environment Variables\nPROVIDER, endpoint, model…"]
-    AGENT["AIAgent\n(Microsoft.Agents.AI)"]
-    TOOL["NewsTools.SearchNews\n(function tool)"]
-    BING["Bing News RSS\n(public endpoint)"]
-    AZURE["Azure OpenAI\ngpt-5.4"]
-    OLLAMA["Ollama\ngemma4:latest"]
-    OUT["stdout\nWhatsApp-formatted copy + sources"]
+sequenceDiagram
+    actor User
+    participant CLI as Program.cs
+    participant Agent as AIAgent
+    participant Tool as NewsTools
+    participant Bing as Bing News RSS
 
-    ENV --> CLI
-    CLI -->|"provider=azure"| AZURE
-    CLI -->|"provider=ollama"| OLLAMA
-    AZURE --> AGENT
-    OLLAMA --> AGENT
-    AGENT -->|"tool call: SearchNews(query)"| TOOL
-    TOOL -->|"HTTP GET RSS"| BING
-    BING -->|"RSS XML"| TOOL
-    TOOL -->|"formatted article list"| AGENT
-    AGENT -->|"streaming chunks"| OUT
+    User->>CLI: dotnet run --project src/WsaiCommunity.NewsAgent [optional prompt]
+    CLI->>CLI: Read PROVIDER env var (azure | ollama)
+    CLI->>Agent: Build agent with system prompt + SearchNews + SearchBlogs tools
+    CLI->>Agent: RunStreamingAsync(prompt)
+
+    loop 8 tool calls: 4x SearchNews + 4x SearchBlogs
+        Agent->>Tool: SearchNews(channel query)
+        Tool->>Bing: GET RSS (freshness=Day, up to 7 results)
+        Bing-->>Tool: RSS XML
+        Tool-->>Agent: Numbered article list
+
+        Agent->>Tool: SearchBlogs(channel query)
+        Tool->>Bing: GET RSS (freshness=Week, up to 7 results)
+        Bing-->>Tool: RSS XML
+        Tool-->>Agent: Numbered blog/paper list
+    end
+
+    Agent-->>CLI: Streaming JSON (5-section object)
+    CLI->>CLI: Extract citations and append canonical source URLs
+    CLI->>CLI: Write per-channel .txt files + combined .json file
 ```
+
+**Four community channels:**
+
+| Channel | What it covers |
+|---|---|
+| *AI Agents & MCP* | Agent frameworks, orchestration, MCP, multi-agent systems |
+| *Business Insights* | Enterprise AI adoption, ROI, regulation, market direction |
+| *GenAI, LLMs & Cloud AI* | New models, foundation model research, cloud AI platform releases |
+| *Dev Productivity* | AI coding tools, IDE assistants, developer workflow automation |
+
+Plus a plain-language *Tech & AI Roundup* for the general channel.
 
 ---
 
@@ -61,120 +105,37 @@ flowchart TD
 | Runtime | .NET | 10.0 |
 | Language | C# | 13 (nullable + implicit usings) |
 | Agent framework | `Microsoft.Agents.AI.OpenAI` | 1.6.1 |
+| AI abstraction | `Microsoft.Extensions.AI` | 10.5.1 |
 | Azure OpenAI SDK | `Azure.AI.OpenAI` | 2.1.0 |
 | Azure authentication | `Azure.Identity` | 1.13.2 |
-| Local LLM client | `Microsoft.Extensions.AI.Ollama` | 9.7.0-preview.1.25356.2 |
-| OpenAI base library | `OpenAI` | 2.10.0 |
+| OpenAI-compatible client | `OpenAI` | 2.10.0 |
 | News source | Bing News RSS | Public (no key) |
+| Test framework | `xunit` | 2.9.3 |
+| Test assertions | `FluentAssertions` | 6.12.2 |
+| Test mocking | `Moq` | 4.20.72 |
 
 ---
 
-## Repository Structure
+## Configuration
 
-```
-DailyNewsAgent.csproj            # Project file — SDK, target framework, NuGet references
-Program.cs                       # Entry point, agent construction, agentic loop
-tools/
-  NewsTools.cs                   # SearchNews tool: Bing RSS fetch, dedup, source accumulation
-instructions/
-  agent.instructions.md          # System prompt: role, format rules, task steps, output rules
-prompts/
-  default-query.prompt.md        # Default user query template ({yesterday}, {today} placeholders)
-.gitignore                       # Excludes bin/, obj/, .env, launchSettings.json
-```
-
-> No tests, Docker files, or CI/CD configuration are present in the repository.
-
----
-
-## Main Application Flow
-
-```mermaid
-sequenceDiagram
-    actor User
-    participant CLI as Program.cs
-    participant Agent as AIAgent
-    participant Tool as NewsTools.SearchNews
-    participant Bing as Bing News RSS
-
-    User->>CLI: dotnet run [optional prompt]
-    CLI->>CLI: Read PROVIDER env var (azure | ollama)
-    CLI->>Agent: Build agent with system prompt + SearchNews tool
-    CLI->>CLI: ResetSources()
-    CLI->>Agent: RunStreamingAsync(prompt)
-
-    loop Agentic loop (4 iterations by default)
-        Agent->>Tool: SearchNews(channel query)
-        Tool->>Bing: GET RSS feed (freshness=Day)
-        Bing-->>Tool: RSS XML
-        Tool->>Tool: Parse, filter by cutoff, deduplicate, unwrap Bing redirect URLs
-        Tool-->>Agent: Numbered article list
-    end
-
-    Agent-->>CLI: Streaming WhatsApp-formatted text chunks
-    CLI->>User: Print formatted output
-    CLI->>User: Print numbered sources (title + canonical URL)
-```
-
----
-
-## Data Flow
-
-```mermaid
-flowchart LR
-    subgraph Input
-        ENV2["Env vars\n(PROVIDER, endpoint, model)"]
-        ARGS["CLI args\n(optional prompt)"]
-    end
-
-    subgraph Agent Loop
-        SYS["System Prompt\n(instructions/agent.instructions.md)"]
-        LLM["LLM\n(Azure OpenAI / Ollama)"]
-        TOOL2["SearchNews tool\n(x4 calls)"]
-    end
-
-    subgraph External
-        BING2["Bing News RSS\nfreshness=Day"]
-    end
-
-    subgraph Output
-        STDOUT["stdout\nStreaming WhatsApp copy"]
-        SOURCES["Sources list\nTitle + canonical URL"]
-    end
-
-    ENV2 --> LLM
-    ARGS --> LLM
-    SYS --> LLM
-    LLM -->|"tool_call"| TOOL2
-    TOOL2 -->|"HTTP GET"| BING2
-    BING2 -->|"RSS XML"| TOOL2
-    TOOL2 -->|"article summaries + ref numbers"| LLM
-    LLM --> STDOUT
-    TOOL2 -->|"accumulate (title, url)"| SOURCES
-```
-
----
-
-## Configuration and Environment Variables
-
-All configuration is supplied via environment variables. There are no configuration files.
+All configuration is via environment variables. No config files are required.
 
 ### Common
 
 | Variable | Default | Description |
 |---|---|---|
-| `PROVIDER` | `ollama` | Backend selector: `ollama` or `azure` |
+| `PROVIDER` | `ollama` | Backend: `ollama` or `azure` |
 
-### Azure OpenAI backend (`PROVIDER=azure`)
+### Azure OpenAI (`PROVIDER=azure`)
 
 | Variable | Default | Description |
 |---|---|---|
-| `AZURE_OPENAI_ENDPOINT` | `https://suhasopenai.cognitiveservices.azure.com/` | Azure OpenAI resource endpoint |
-| `AZURE_OPENAI_DEPLOYMENT` | `gpt-5.4` | Chat deployment name |
+| `AZURE_OPENAI_ENDPOINT` | *required* | Your Azure OpenAI resource URL, e.g. `https://<your-resource>.cognitiveservices.azure.com/` |
+| `AZURE_OPENAI_DEPLOYMENT` | `gpt-4o` | Chat deployment name |
 
-Authentication uses [`DefaultAzureCredential`](https://learn.microsoft.com/en-us/dotnet/api/azure.identity.defaultazurecredential) — no API key is stored in code. Supported credential chain: environment, workload identity, managed identity, Azure CLI, Visual Studio, etc.
+Authentication uses [`DefaultAzureCredential`](https://learn.microsoft.com/en-us/dotnet/api/azure.identity.defaultazurecredential) — no API key stored in code. Log in with `az login`, a managed identity, or any other supported credential.
 
-### Ollama backend (`PROVIDER=ollama`)
+### Ollama (`PROVIDER=ollama`, default)
 
 | Variable | Default | Description |
 |---|---|---|
@@ -190,149 +151,131 @@ Authentication uses [`DefaultAzureCredential`](https://learn.microsoft.com/en-us
 | Requirement | Notes |
 |---|---|
 | [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) | Required |
-| [Ollama](https://ollama.com/) + `gemma4:latest` | Required for Ollama backend (default) |
+| [Ollama](https://ollama.com/) + a model | Required for Ollama backend |
 | Azure CLI (`az login`) | Required for Azure backend only |
 
-### Ollama backend (default)
+### Run with Ollama (default)
 
 ```bash
-# 1. Pull the model
+# Pull a model (gemma4:latest recommended for tool calling)
 ollama pull gemma4:latest
 
-# 2. Start Ollama (if not already running as a service)
-ollama serve &
-
-# 3. Run (Ollama is the default — no PROVIDER variable needed)
-dotnet run
+# Run from solution root
+dotnet run --project src/WsaiCommunity.NewsAgent
 ```
 
-### Azure backend
+### Run with Azure OpenAI
 
 ```bash
-# 1. Authenticate with Azure
 az login
 
-# 2. Set optional overrides (if your endpoint or deployment differs from the defaults)
 export AZURE_OPENAI_ENDPOINT="https://<your-resource>.cognitiveservices.azure.com/"
-export AZURE_OPENAI_DEPLOYMENT="<your-deployment>"
+export AZURE_OPENAI_DEPLOYMENT="<your-deployment>"  # optional, defaults to gpt-4o
 
-# 3. Run with Azure provider
-PROVIDER=azure dotnet run
+PROVIDER=azure dotnet run --project src/WsaiCommunity.NewsAgent
 ```
 
 ### Custom prompt
 
-Pass any prompt as positional CLI arguments:
-
 ```bash
-dotnet run "Summarise the latest news on quantum computing from the past 24 hours"
+dotnet run --project src/WsaiCommunity.NewsAgent "Summarise the latest news on quantum computing"
 ```
 
 ---
 
-## Build and Run Commands
+## Build and Test
 
 ```bash
-# Restore NuGet packages
-dotnet restore
+# Restore and build the whole solution
+dotnet build WsaiAgents.slnx
 
-# Build (Debug)
-dotnet build
+# Run unit tests (fast, no Azure/Ollama needed)
+dotnet test tests/WsaiCommunity.NewsAgent.Tests \
+  --filter "Category!=Eval&FullyQualifiedName!~Integration"
 
-# Build (Release)
-dotnet build -c Release
+# Run integration tests (hits live Bing RSS — needs internet)
+dotnet test tests/WsaiCommunity.NewsAgent.Tests \
+  --filter "FullyQualifiedName~Integration"
 
-# Run (Ollama, default)
-dotnet run
-
-# Run (Azure)
-PROVIDER=azure dotnet run
-
-# Run with custom prompt
-dotnet run -- "Your custom prompt here"
-
-# Publish self-contained binary (example: macOS arm64)
-dotnet publish -c Release -r osx-arm64 --self-contained
+# Run evals (hits live Azure OpenAI — needs AZURE_OPENAI_ENDPOINT set)
+AZURE_OPENAI_ENDPOINT="https://<your-resource>.cognitiveservices.azure.com/" \
+dotnet test tests/WsaiCommunity.NewsAgent.Tests \
+  --filter "Category=Eval"
 ```
 
-> There are no automated tests in the repository.
+---
+
+## OllamaNoThinkHandler
+
+Local Ollama models (especially `gemma4:latest`) have serialisation quirks that prevent reliable tool calling with the preview `OllamaChatClient`. `OllamaNoThinkHandler` is a `DelegatingHandler` that patches outbound requests and inbound responses:
+
+| Bug | Symptom | Patch |
+|---|---|---|
+| **A — tool-call in `content`** | Ollama returns tool calls inside the message `content` string instead of the `tool_calls` field | Deserialised and moved to `tool_calls` |
+| **B — tool result JSON envelope** | Ollama rejects tool result messages when the result is a JSON object; expects a plain string | Result serialised to a JSON string |
+| **C — phantom empty assistant message** | Ollama injects an empty assistant message after a tool call | Empty message stripped |
+| **Thinking tokens** | `gemma4:latest` emits chain-of-thought XML that garbles tool call parsing | `think: false` injected into every request |
+| **Premature tool-call termination** | Model stops calling tools too early | `tool_choice: required` enforced until 8 tool results are collected, then `auto` |
+
+These patches should be removed once the upstream `Microsoft.Extensions.AI.Ollama` library addresses them.
 
 ---
 
-## Docker Instructions
+## Security
 
-No `Dockerfile` or container configuration is present in the repository. Containerisation is not currently supported.
-
----
-
-## Deployment Overview
-
-This is a command-line tool intended for local or developer workstation execution. There is no server, web API, or long-running service component.
-
-For cloud execution, the application could be wrapped in:
-- An **Azure Container App Job** (run on a schedule via CRON)
-- An **Azure Function** (timer trigger)
-
-Both would benefit from managed identity, eliminating the need for any stored credentials.
-
----
-
-## Observability and Logging
-
-- All output (formatted news copy and sources) is written to **stdout**.
-- No structured logging framework is used.
-- The provider and prompt are echoed to stdout before the agent run for traceability.
-- A separator line (`---`) delimits the header from the streamed agent output.
-- Source URLs are printed as a numbered list after the agent output to facilitate verification.
-
----
-
-## Security Considerations
-
-- **No credentials in source code** — Azure authentication uses `DefaultAzureCredential`; no API keys or secrets are hardcoded.
+- **No credentials in source code** — Azure auth uses `DefaultAzureCredential`; `AZURE_OPENAI_ENDPOINT` is a required env var with no default.
 - **`.env` and `launchSettings.json` are gitignored** — prevents accidental secret commits.
-- **Bing News RSS requires no API key** — the only network dependency is a public endpoint.
-- **URL unwrapping** — Bing redirect URLs are unwrapped client-side using a regex; the canonical URLs are never executed, only displayed.
-- **No user-supplied HTML rendered** — RSS description HTML tags are stripped with a regex before display.
-- **Prompt injection risk** — article titles and descriptions from Bing RSS are passed into the LLM context. Malicious content in a news headline could attempt prompt injection. Mitigated by the tightly scoped system prompt, but not fully eliminated.
+- **Bing News RSS requires no API key** — the only external dependency is a public endpoint.
+- **URL unwrapping** — Bing redirect URLs are unwrapped client-side; canonical URLs are never executed, only displayed.
+- **HTML stripping** — RSS description HTML is stripped before being passed to the LLM.
+- **Prompt injection risk** — article titles and descriptions from Bing RSS are passed to the LLM. Malicious content in a news headline could attempt prompt injection. Mitigated by a tightly scoped system prompt, but not fully eliminated.
 
 ---
 
 ## Troubleshooting
 
-| Symptom | Likely Cause | Resolution |
+| Symptom | Likely cause | Fix |
 |---|---|---|
-| `AuthenticationFailedException` | Not logged in to Azure | Run `az login` |
-| `No recent articles found for query: …` | Bing RSS returned no results within the 36-hour window | Try a broader query or check Bing availability |
-| Ollama: tool calls silently dropped | Gemma 4 thinking mode enabled | Already patched by `OllamaNoThinkHandler`; ensure `OLLAMA_MODEL=gemma4:latest` |
-| Ollama: empty response or malformed tool result | OllamaChatClient preview serialisation bugs | Already patched by `OllamaNoThinkHandler.FixToolMessages`; update `Microsoft.Extensions.AI.Ollama` when a stable release is available |
-| Model not found on Ollama | Model not pulled | Run `ollama pull gemma4:latest` |
-| `AZURE_OPENAI_ENDPOINT` not set | Using default endpoint that may not exist in your subscription | Set `AZURE_OPENAI_ENDPOINT` to your resource URL |
+| `AZURE_OPENAI_ENDPOINT is required` | Env var not set | `export AZURE_OPENAI_ENDPOINT="https://..."` |
+| `AuthenticationFailedException` | Not logged in to Azure | `az login` |
+| `No recent articles found` | Bing RSS returned nothing within the time window | Try a broader query or check Bing availability |
+| `Agent did not return valid JSON` | Model deviated from format instructions | Raw output saved to `.txt` fallback; retry or switch provider |
+| Ollama: tool calls silently dropped | Thinking mode active | Patched by `OllamaNoThinkHandler`; ensure correct `OLLAMA_MODEL` |
+| Ollama: empty or malformed response | Preview SDK serialisation bug | Patched by `OllamaNoThinkHandler`; update when stable SDK releases |
+| Model not found | Model not pulled | `ollama pull gemma4:latest` |
 
 ---
 
-## Known Assumptions and Gaps
+## Adding a New Agent
 
-- **No automated tests** — the repository contains no unit, integration, or end-to-end tests.
-- **No Docker support** — containerisation must be added manually if needed.
-- **No CI/CD pipeline** — there are no GitHub Actions, Azure DevOps, or other pipeline definitions.
-- **Bing RSS is undocumented** — the `format=RSS&freshness=Day` parameters work as of May 2026 but are not part of a supported public API and may change without notice.
-- **Ollama workarounds target a preview SDK** — `OllamaNoThinkHandler` patches bugs in `Microsoft.Extensions.AI.Ollama` 9.7.0-preview; these patches should be removed once the bugs are fixed upstream.
-- **Default endpoint hardcoded** — `AZURE_OPENAI_ENDPOINT` defaults to a specific Azure resource (`suhasopenai.cognitiveservices.azure.com`); other users must override this.
-- **WhatsApp channel list is static** — the four channels and their search queries are defined in `instructions/agent.instructions.md`; there is no dynamic channel management, but they can be edited without recompiling.
-- **Single-run, no persistence** — the application has no database or state store; each run starts fresh.
+1. Create `src/WsaiCommunity.<AgentName>/` with its own `.csproj` referencing `WsaiCommunity.Shared`.
+2. Add agent-specific tools in `tools/`, instructions in `instructions/`, and prompts in `prompts/`.
+3. Use `AgentProviderFactory.Build(systemPrompt, tools)` — same Azure/Ollama switching, zero boilerplate.
+4. Create `tests/WsaiCommunity.<AgentName>.Tests/` mirroring the NewsAgent test structure.
+5. Add both projects to `WsaiAgents.slnx`.
+
+---
+
+## Known Limitations
+
+- **Bing RSS is undocumented** — `format=RSS&freshness=Day/Week` works as of May 2026 but is not a supported API; may change without notice.
+- **Blog search uses Bing News RSS** — `SearchBlogs` surfaces blog posts indexed by Bing News, not a true academic paper search. A future improvement could add arXiv Atom feeds.
+- **Ollama workarounds target a preview SDK** — remove `OllamaNoThinkHandler` patches once fixed upstream.
+- **WhatsApp channel list is static** — channel definitions live in `instructions/agent.instructions.md`; edit there without recompiling.
+- **Single-run, no persistence** — no database or state store; each run starts fresh.
+- **No CI/CD pipeline** — no GitHub Actions workflow included yet.
 
 ---
 
 ## Contribution Guidelines
 
 1. **Fork and branch** — create a feature branch from `main`.
-2. **Do not commit secrets** — `.env` and `launchSettings.json` are gitignored; keep credentials out of source control.
-3. **Test both backends** — verify changes work with both `PROVIDER=azure` and `PROVIDER=ollama` before submitting a pull request.
-4. **Keep `OllamaNoThinkHandler` up to date** — if the upstream `Microsoft.Extensions.AI.Ollama` library fixes the patched bugs, remove the corresponding workaround and update this README.
-5. **Edit channels and queries in `instructions/agent.instructions.md`** — the channel definitions and search queries live in the instructions file; update them there without recompiling.
-6. **Pull requests** — provide a clear description of the change, motivation, and any environment variables added or modified.
+2. **Do not commit secrets** — `.env` and `launchSettings.json` are gitignored; `AZURE_OPENAI_ENDPOINT` must be an env var, never hardcoded.
+3. **Test both backends** — verify with `PROVIDER=azure` and `PROVIDER=ollama` before raising a PR.
+4. **Keep `OllamaNoThinkHandler` up to date** — remove patches once fixed in the upstream SDK.
+5. **Edit channels in `instructions/agent.instructions.md`** — no recompile needed.
+6. **Pull requests** — include a clear description, motivation, and any new env vars.
 
 ---
 
-*README last updated 19 May 2026.*
+*README last updated 20 May 2026.*

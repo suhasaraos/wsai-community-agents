@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="src/WsaiCommunity.Shared/WsaiCommunity.Shared.csproj" />
+  <Project Path="src/WsaiCommunity.NewsAgent/WsaiCommunity.NewsAgent.csproj" />
+  <Project Path="tests/WsaiCommunity.NewsAgent.Tests/WsaiCommunity.NewsAgent.Tests.csproj" />
+</Solution>

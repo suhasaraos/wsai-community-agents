@@ -1,4 +1,0 @@
-<Solution>
-  <Project Path="DailyNewsAgent/DailyNewsAgent.csproj" />
-  <Project Path="DailyNewsAgent.Tests/DailyNewsAgent.Tests.csproj" />
-</Solution>
