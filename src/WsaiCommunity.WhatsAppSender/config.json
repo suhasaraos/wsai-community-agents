@@ -1,0 +1,11 @@
+{
+  "provider": "azure",
+  "outputDir": "../..",
+  "channels": {
+    "general":           "WSAI General",
+    "ai_agents_mcp":     "WSAI AI Agents",
+    "business_insights": "WSAI Business",
+    "gen_ai_llms_cloud": "WSAI GenAI",
+    "dev_productivity":  "WSAI Dev"
+  }
+}

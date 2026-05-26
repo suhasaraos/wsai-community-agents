@@ -1,0 +1,19 @@
+{
+  "name": "wsai-whatsapp-sender",
+  "version": "1.0.0",
+  "description": "Daily WhatsApp sender for WSAI community news digest",
+  "main": "index.js",
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "scripts": {
+    "start": "node index.js",
+    "list-groups": "node index.js --list-groups",
+    "postinstall": "node -e \"const { execSync } = require('child_process'); try { execSync('npx puppeteer browsers install chrome', { stdio: 'inherit' }); } catch(e) { console.warn('Chrome install skipped:', e.message); }\""
+  },
+  "dependencies": {
+    "puppeteer": "^24.43.1",
+    "qrcode-terminal": "^0.12.0",
+    "whatsapp-web.js": "^1.27.0"
+  }
+}
